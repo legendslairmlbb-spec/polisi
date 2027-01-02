@@ -28,9 +28,16 @@ class NormalisasiSlang
         'bang polisi' => 'polisi',
         'pak ogah' => 'pengatur lalu lintas liar',
         'polisi tidur' => 'polisi tidur',
+        'sat set' => 'cepat tanggap',
     ];
 
-    /** @var array<string, string> */
+    /**
+     * Hanya satu kata per entri; bentuk berspasi masuk ke FRASA. "bobrok" sengaja tidak di sini karena sudah ada di HUJATAN
+     * (SentimenLeksikon), dan "sampah" karena umumnya berarti sampah sungguhan
+     * (yang berupa hinaan ditangani tandaiHinaanSampah).
+     *
+     * @var array<string, string>
+     */
     private const KATA = [
         'bgt' => 'banget', 'bngt' => 'banget', 'bgd' => 'banget',
         'gak' => 'tidak', 'ga' => 'tidak', 'gk' => 'tidak', 'nggak' => 'tidak', 'ngga' => 'tidak', 'enggak' => 'tidak',
@@ -41,9 +48,9 @@ class NormalisasiSlang
         'polsi' => 'polisi', 'pulisi' => 'polisi', 'polis' => 'polisi', 'plisi' => 'polisi', 'pol' => 'polisi',
         'kepolisian' => 'polisi', 'bhabin' => 'polisi', 'aparat' => 'polisi',
         'mantul' => 'mantap', 'mantep' => 'mantap', 'mantab' => 'mantap', 'josss' => 'bagus', 'jos' => 'bagus',
-        'kece' => 'bagus', 'keren' => 'bagus', 'gercep' => 'cepat tanggap', 'sat set' => 'cepat tanggap',
+        'kece' => 'bagus', 'keren' => 'bagus', 'gercep' => 'cepat tanggap',
         'lemot' => 'lambat', 'lelet' => 'lambat', 'molor' => 'lambat', 'ngaret' => 'lambat', 'zonk' => 'buruk',
-        'payah' => 'buruk', 'bobrok' => 'buruk', 'ngawur' => 'buruk', 'sampah' => 'buruk', 'ancur' => 'buruk',
+        'payah' => 'buruk', 'ngawur' => 'buruk', 'ancur' => 'buruk',
         'ngeselin' => 'mengecewakan', 'kzl' => 'kesal', 'sebel' => 'kesal', 'emosi' => 'marah',
         'pungutan' => 'pungli', 'nyogok' => 'pungli', 'suap' => 'pungli', 'sogok' => 'pungli', 'palak' => 'pemerasan',
         'malak' => 'pemerasan', 'nodong' => 'begal', 'jambret' => 'begal', 'kriminalitas' => 'kejahatan',
@@ -51,6 +58,9 @@ class NormalisasiSlang
         'trims' => 'terima kasih', 'trmksh' => 'terima kasih',
         'knalpot' => 'knalpot', 'brong' => 'brong', 'tilangin' => 'tilang', 'ditilang' => 'tilang', 'mlh' => 'malah',
     ];
+
+    /** Sebutan yang membuat "sampah" sesudahnya berarti hinaan. @var list<string> */
+    private const SEBUTAN_POLISI = ['polisi', 'polisinya', 'polri', 'polda', 'polres', 'polsek', 'kapolri', 'kapolda', 'kapolres', 'kapolsek'];
 
     /** Pengganti angka yang lazim dipakai sebagai huruf. @var array<string, string> */
     private const ANGKA = ['0' => 'o', '1' => 'i', '3' => 'e', '4' => 'a', '5' => 's', '7' => 't', '@' => 'a'];
@@ -90,6 +100,8 @@ class NormalisasiSlang
     {
         $teks = mb_strtolower($teks);
         $teks = preg_replace('/(\p{L})\1{2,}/u', '$1', $teks) ?? $teks;
+        // Sebelum tanda baca dibuang: koma membedakan hinaan dari "kata polisi, sampah menumpuk".
+        $teks = $this->tandaiHinaanSampah($teks);
         $teks = preg_replace('/[^\p{L}\p{N}@\s]+/u', ' ', $teks) ?? $teks;
 
         $kata = preg_split('/\s+/u', trim($teks), -1, PREG_SPLIT_NO_EMPTY) ?: [];
@@ -104,6 +116,24 @@ class NormalisasiSlang
         $hasil = array_map(fn (string $k) => $kamus[$k] ?? $k, preg_split('/\s+/u', $teks, -1, PREG_SPLIT_NO_EMPTY) ?: []);
 
         return implode(' ', $hasil);
+    }
+
+    /**
+     * "Sampah" adalah hinaan bila langsung menempel pada sebutan polisi dan menutup klausa ("polisi sampah!", "polisi emang sampah")
+     * atau diikuti penegas ("polisi sampah banget"). Selain itu dianggap sampah sungguhan ("polisi sampah menumpuk di jalan").
+     */
+    private function tandaiHinaanSampah(string $teks): string
+    {
+        $pola = '/(?<![\p{L}\p{N}@])([\p{L}\p{N}@]+)((?:\h+(?:memang|emang|itu|kayak|seperti))?\h+)sampah'
+            .'(?=\h+(?:banget|bgt|bngt|bgd|sekali)(?![\p{L}\p{N}])|(?:\h+(?:semua|masyarakat|negara))?\h*(?:$|(?!-\p{L})[^\p{L}\p{N}\h]))/u';
+
+        return preg_replace_callback($pola, function (array $m) {
+            $sebutan = $this->angkaKeHuruf($m[1]);
+            $sebutan = $this->kataTambahan[$sebutan] ?? self::KATA[$sebutan] ?? $sebutan;
+            $diaturAdmin = isset($this->kataTambahan['sampah']) || isset($this->frasaTambahan[$sebutan.' sampah']);
+
+            return $diaturAdmin || ! in_array($sebutan, self::SEBUTAN_POLISI, true) ? $m[0] : $m[1].$m[2].'hinaan';
+        }, $teks) ?? $teks;
     }
 
     /** Hanya kata campuran huruf dan angka ("p0lisi"); angka murni dibiarkan. */
